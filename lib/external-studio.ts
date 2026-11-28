@@ -53,6 +53,8 @@ export type StudioSong = {
   isPublished: boolean;
   publishedAt: Date | null;
   publishedVideoId: string | null;
+  manualFinishedAt: string | null;
+  libraryDeletedAt: string | null;
   completedAt: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -114,6 +116,13 @@ export type StudioRhymeWord = { id: string; userId: string; word: string; create
 export type StudioSnapshot = { albums: StudioAlbum[]; documents: StudioDocument[]; songs: StudioSong[]; versions: StudioVersion[]; videos: StudioVideo[]; publications: StudioPublication[]; rhymeWords: StudioRhymeWord[]; stylePrompts: StudioStylePrompt[]; fetchedAt: number };
 
 type SessionUser = { id: string };
+// Několik operací snapshotu potřebuje user_id. getUser() je síťový request,
+// proto ho sdílíme napříč voláními a rušíme jen při změně přihlášeného účtu.
+let cachedOwner: SessionUser | null = null;
+let ownerRequest: Promise<SessionUser> | null = null;
+supabase.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") cachedOwner = null;
+});
 const mapTime = (value: string | null | undefined) => (value ? new Date(value) : null);
 // Delší platnost znamená, že otevřená knihovna nepřijde o obrázky po hodině.
 // Snapshot se navíc obnovuje při návratu do aplikace a průběžně během dne.
@@ -131,9 +140,17 @@ const signedUrl = async (storagePath: string | null, userId: string, urls: Recor
   return urls[storagePath] ?? null;
 };
 const owner = async (): Promise<SessionUser> => {
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) throw new Error("Pro synchronizaci s externím cloudem se nejdříve přihlas.");
-  return data.user;
+  if (cachedOwner) return cachedOwner;
+  if (!ownerRequest) {
+    ownerRequest = supabase.auth.getUser().then(({ data, error }) => {
+      if (error || !data.user) throw new Error("Pro synchronizaci s externím cloudem se nejdříve přihlas.");
+      cachedOwner = { id: data.user.id };
+      return cachedOwner;
+    }).finally(() => {
+      ownerRequest = null;
+    });
+  }
+  return ownerRequest;
 };
 const ownedOptionalPath = (userId: string, storagePath?: string | null) => {
   if (storagePath) assertOwnedStoragePath(userId, storagePath);
@@ -146,7 +163,7 @@ const assert = <T>(data: T | null, error: { message: string } | null): T => {
 
 const albumFromRow = async (row: any, urls: Record<string, string>): Promise<StudioAlbum> => ({ id: row.id, userId: row.user_id, name: row.name, description: row.description, releaseYear: row.release_year, coverStorageKey: row.cover_path, coverUrl: await signedUrl(row.cover_path, row.user_id, urls), sortOrder: row.sort_order, createdAt: new Date(row.created_at), updatedAt: new Date(row.updated_at) });
 const documentFromRow = async (row: any, urls: Record<string, string>): Promise<StudioDocument> => ({ id: row.id, userId: row.user_id, albumId: row.album_id, title: row.title, stylePrompt: row.style_prompt, lyrics: row.lyrics, notes: row.notes, coverStorageKey: row.cover_path, coverUrl: await signedUrl(row.cover_path, row.user_id, urls), status: normalizeDocumentStatus(row.status), completedAt: mapTime(row.completed_at), createdAt: new Date(row.created_at), updatedAt: new Date(row.updated_at) });
-const songFromRow = async (row: any, urls: Record<string, string>, fallbackCoverPath: string | null = null): Promise<StudioSong> => ({ id: row.id, userId: row.user_id, albumId: row.album_id, sourceDocumentId: row.source_lyric_id, title: row.title, stylePrompt: row.style_prompt, stylePrompts: songStylePrompts(row), lyrics: row.lyrics, notes: row.notes, coverStorageKey: row.cover_path, coverUrl: await signedUrl(row.cover_path ?? fallbackCoverPath, row.user_id, urls), sourceVideoStorageKey: row.source_video_path ?? null, youtubeDescription: row.youtube_description ?? null, youtubeTags: row.youtube_tags ?? null, isPublished: Boolean(row.is_published), publishedAt: mapTime(row.published_at), publishedVideoId: row.published_video_id ?? null, completedAt: new Date(row.completed_at), createdAt: new Date(row.created_at), updatedAt: new Date(row.updated_at) });
+const songFromRow = async (row: any, urls: Record<string, string>, fallbackCoverPath: string | null = null): Promise<StudioSong> => ({ id: row.id, userId: row.user_id, albumId: row.album_id, sourceDocumentId: row.source_lyric_id, title: row.title, stylePrompt: row.style_prompt, stylePrompts: songStylePrompts(row), lyrics: row.lyrics, notes: row.notes, coverStorageKey: row.cover_path, coverUrl: await signedUrl(row.cover_path ?? fallbackCoverPath, row.user_id, urls), sourceVideoStorageKey: row.source_video_path ?? null, youtubeDescription: row.youtube_description ?? null, youtubeTags: row.youtube_tags ?? null, isPublished: Boolean(row.is_published), publishedAt: mapTime(row.published_at), publishedVideoId: row.published_video_id ?? null, manualFinishedAt: row.manual_finished_at, libraryDeletedAt: row.library_deleted_at, completedAt: new Date(row.completed_at), createdAt: new Date(row.created_at), updatedAt: new Date(row.updated_at) });
 const versionFromRow = async (row: any, urls: Record<string, string>): Promise<StudioVersion> => {
   const storageUrl = await signedUrl(row.storage_path, row.user_id, urls);
   const taggedStorageUrl = await signedUrl(row.tagged_storage_path, row.user_id, urls);
@@ -585,6 +602,24 @@ export async function updateExternalSong(input: { id: string; title?: string; al
     ...(input.youtubeDescription !== undefined ? { youtube_description: input.youtubeDescription } : {}),
     ...(input.youtubeTags !== undefined ? { youtube_tags: input.youtubeTags } : {}),
   }).eq("id", input.id).eq("user_id", user.id);
+  if (error) throw new Error(error.message);
+}
+
+export async function setExternalSongFinished(songId: string, finished: boolean): Promise<void> {
+  const user = await owner();
+  const { error } = await supabase.from("sc_songs").update({ manual_finished_at: finished ? new Date().toISOString() : null }).eq("id", songId).eq("user_id", user.id);
+  if (error) throw new Error(error.message);
+}
+
+export async function hideExternalSongFromLibrary(songId: string): Promise<void> {
+  const user = await owner();
+  const { error } = await supabase.from("sc_songs").update({ library_deleted_at: new Date().toISOString() }).eq("id", songId).eq("user_id", user.id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteExternalSongComplete(songId: string): Promise<void> {
+  await owner();
+  const { error } = await supabase.functions.invoke("songcraft-song-delete", { body: { songId } });
   if (error) throw new Error(error.message);
 }
 

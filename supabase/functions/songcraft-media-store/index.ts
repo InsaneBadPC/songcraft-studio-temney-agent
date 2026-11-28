@@ -82,7 +82,7 @@ function contentTypeFor(path: string, fallback: string | null): string {
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -275,7 +275,7 @@ Deno.serve(async (request) => {
 
     try {
       const r2 = createR2Client();
-      await r2.putObject(key, bytes, type, SIGN_TTL_SECONDS);
+      await r2.putObject(key, new Uint8Array(bytes), type, SIGN_TTL_SECONDS);
     } catch (error) {
       return json({ error: `Media store není dostupný: ${error instanceof Error ? error.message : "neznámá chyba"}` }, 503);
     }

@@ -7,6 +7,7 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "rea
 
 import { CoverArt, EmptyState, Field, IconButton, LoadingState, PrimaryButton, RatingStars, SectionTitle, formatFileSize } from "@/components/studio-ui";
 import { ExternalLink } from "@/components/external-link";
+import { DeleteSongSheet, type DeleteSongMode } from "@/components/delete-song-sheet";
 import { ScreenContainer } from "@/components/screen-container";
 import { VersionAudioPlayer } from "@/components/version-audio-player";
 import { useAuth } from "@/hooks/use-auth";
@@ -29,9 +30,13 @@ export default function SongDetailScreen() {
   const [versionOrder, setVersionOrder] = useState<"rating" | "newest">("rating");
   const [pendingMp3, setPendingMp3] = useState<{ uri: string; name: string; mimeType?: string | null; base64?: string | null } | null>(null);
   const [youtubeEditor, setYoutubeEditor] = useState<null | { field: "description" | "tags"; autoGenerate?: boolean }>(null);
+  const [deleteSheetOpen, setDeleteSheetOpen] = useState(false);
   const upload = trpc.studio.upload.useMutation();
   const createVersion = trpc.studio.createVersion.useMutation();
   const updateSong = trpc.studio.updateSong.useMutation();
+  const finishSong = trpc.studio.setSongFinished.useMutation();
+  const hideSong = trpc.studio.hideSongFromLibrary.useMutation();
+  const deleteSong = trpc.studio.deleteSongComplete.useMutation();
 
   const song = snapshot.data?.songs.find((entry) => entry.id === songId);
   const legacyDocument = snapshot.data?.documents.find((entry) => entry.id === song?.sourceDocumentId);
@@ -43,6 +48,28 @@ export default function SongDetailScreen() {
   if (!song) return <ScreenContainer className="p-5 justify-center"><EmptyState icon="music-off" title="Skladba nebyla nalezena" text="Vrať se do knihovny a zkus otevřít položku znovu." action={<PrimaryButton label="Do knihovny" icon="library-music" onPress={() => router.replace("/(tabs)/library" as never)} />} /></ScreenContainer>;
   const songContent = { stylePrompt: song.stylePrompt ?? legacyDocument?.stylePrompt ?? "", lyrics: song.lyrics ?? legacyDocument?.lyrics ?? "", coverUrl: song.coverUrl ?? legacyDocument?.coverUrl ?? album?.coverUrl };
   const publishedVideos = publishedVideosForSong(snapshot.data!, songId);
+
+  const finish = async () => {
+    try {
+      await finishSong.mutateAsync({ id: songId, finished: true });
+      await utils.studio.snapshot.invalidate();
+      Alert.alert("Hotová", "Skladba je označená jako hotová.");
+    } catch (error) {
+      Alert.alert("Označení se nezdařilo", error instanceof Error ? error.message : "Zkus to znovu.");
+    }
+  };
+
+  const removeSong = async (mode: DeleteSongMode) => {
+    try {
+      if (mode === "library") await hideSong.mutateAsync({ id: songId });
+      else await deleteSong.mutateAsync({ id: songId });
+      await utils.studio.snapshot.invalidate();
+      setDeleteSheetOpen(false);
+      router.replace("/(tabs)/library" as never);
+    } catch (error) {
+      Alert.alert("Smazání se nezdařilo", error instanceof Error ? error.message : "Zkus to znovu.");
+    }
+  };
 
   const copyText = async (content: string, label: string) => {
     if (!content.trim()) return;
@@ -146,12 +173,20 @@ export default function SongDetailScreen() {
         <Pressable onPress={() => router.push("/export/youtube" as never)} style={({ pressed }) => [styles.publishPrimary, { backgroundColor: song.isPublished ? colors.surface : colors.success, borderColor: song.isPublished ? colors.border : colors.success, opacity: pressed ? 0.7 : 1 }]}><MaterialIcons name={song.isPublished ? "open-in-new" : "auto-awesome"} size={16} color={song.isPublished ? colors.foreground : OnPrimary} /><Text style={[styles.publishPrimaryText, { color: song.isPublished ? colors.foreground : OnPrimary }]}>{song.isPublished ? "Otevřít video" : "Publikovat přes AI"}</Text></Pressable>
       </View>
     </View>
+    <View style={[styles.contentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View style={styles.cardTitle}><View style={[styles.cardIcon, { backgroundColor: `${colors.primary}1E` }]}><MaterialIcons name="fact-check" size={18} color={colors.primary} /></View><Text style={[styles.cardTitleText, { color: colors.foreground }]}>Správa skladby</Text></View>
+      <Text style={[styles.cardText, { color: colors.muted }]}>{song.manualFinishedAt ? `Ručně označeno jako hotová ${new Date(song.manualFinishedAt).toLocaleDateString("cs-CZ")}` : "Označ skladbu jako hotovou nebo ji smaž."}</Text>
+      <View style={styles.publishActions}>
+        <Pressable disabled={song.manualFinishedAt ? true : finishSong.isPending} onPress={() => void finish()} style={({ pressed }) => [styles.publishPrimary, { backgroundColor: song.manualFinishedAt || finishSong.isPending ? colors.surface : colors.success, borderColor: song.manualFinishedAt || finishSong.isPending ? colors.border : colors.success, opacity: pressed ? 0.7 : song.manualFinishedAt || finishSong.isPending ? 0.5 : 1 }]}><MaterialIcons name="check-circle" size={16} color={song.manualFinishedAt || finishSong.isPending ? colors.muted : OnPrimary} /><Text style={[styles.publishPrimaryText, { color: song.manualFinishedAt || finishSong.isPending ? colors.muted : OnPrimary }]}>Hotová</Text></Pressable>
+        <Pressable onPress={() => setDeleteSheetOpen(true)} style={({ pressed }) => [styles.publishSecondary, { borderColor: colors.error, opacity: pressed ? 0.7 : 1 }]}><MaterialIcons name="delete" size={16} color={colors.error} /><Text style={[styles.publishSecondaryText, { color: colors.error }]}>Smazat</Text></Pressable>
+      </View>
+    </View>
     <ContentCard icon="format-align-left" title="Text písně" text={songContent.lyrics || "Text písně zatím nebyl vyplněn."} actionLabel="Kopírovat text" disabled={!songContent.lyrics} onAction={() => void copyText(songContent.lyrics, "Text písně")} />
     <VersionAudioPlayer versions={sortedVersions} />
     <SectionTitle title={`Přiřazené MP3 (${versions.length})`} right={<View style={styles.pair}><Pressable onPress={() => void importMultiple()} disabled={upload.isPending || createVersion.isPending}><Text style={[styles.addLink, { color: colors.muted }]}>{upload.isPending || createVersion.isPending ? "Ukládám…" : "Import více"}</Text></Pressable><Pressable onPress={() => void chooseMp3()} disabled={upload.isPending || createVersion.isPending}><Text style={[styles.addLink, { color: colors.primary }]}>{upload.isPending || createVersion.isPending ? "" : "Přidat MP3"}</Text></Pressable></View>} />
     {versions.length ? <Pressable onPress={() => setVersionOrder((current) => current === "rating" ? "newest" : "rating")} style={({ pressed }) => [styles.sortControl, { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.68 : 1 }]}><MaterialIcons name={versionOrder === "rating" ? "star" : "schedule"} size={17} color={colors.primary} /><Text style={[styles.sortControlText, { color: colors.foreground }]}>{versionOrder === "rating" ? "Řazení: nejlepší hodnocení" : "Řazení: nejnovější verze"}</Text><MaterialIcons name="swap-vert" size={18} color={colors.muted} /></Pressable> : null}
     {sortedVersions.length ? sortedVersions.map((version) => <Pressable key={version.id} onPress={() => setSelectedVersion(version.id)} style={({ pressed }) => [styles.versionRow, { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.7 : 1 }]}><View style={[styles.versionIcon, { backgroundColor: `${colors.primary}20` }]}><MaterialIcons name={version.isFinal ? "verified" : version.isPrimary ? "star" : "music-note"} size={21} color={version.isFinal ? colors.success : colors.primary} /></View><View style={styles.versionCopy}><View style={styles.versionTitleRow}><Text numberOfLines={1} style={[styles.versionLabel, { color: colors.foreground }]}>{version.label}</Text><View style={styles.statusBadges}>{version.isPrimary ? <Text style={[styles.mainBadge, { color: colors.primary }]}>HLAVNÍ</Text> : null}{version.isFinal ? <Text style={[styles.finalBadge, { color: colors.success }]}>FINÁLNÍ</Text> : null}</View></View><View style={styles.ratingLine}><RatingStars rating={version.rating} /><Text style={[styles.versionFile, { color: colors.muted }]}>{version.originalFileName} · {formatFileSize(version.byteSize)}</Text></View></View><MaterialIcons name="edit" size={19} color={colors.muted} /></Pressable>) : <EmptyState icon="audio-file" title="Zatím žádná zvuková verze" text="Přidej MP3 z telefonu nebo počítače. Ke každé skladbě můžeš vést více verzí." action={<PrimaryButton label="Přidat první MP3" icon="upload-file" onPress={() => void chooseMp3()} />} />}
-  </ScrollView><VersionEditor id={selectedVersion} onClose={() => setSelectedVersion(null)} /><Mp3IntakeSheet asset={pendingMp3} defaultLabel={`V${versions.length + 1}`} loading={upload.isPending || createVersion.isPending} onClose={() => setPendingMp3(null)} onSave={saveMp3} />{youtubeEditor ? <YoutubeTextEditor songId={songId} field={youtubeEditor.field} autoGenerate={youtubeEditor.autoGenerate} onClose={() => setYoutubeEditor(null)} /> : null}</ScreenContainer>;
+  </ScrollView><VersionEditor id={selectedVersion} onClose={() => setSelectedVersion(null)} /><Mp3IntakeSheet asset={pendingMp3} defaultLabel={`V${versions.length + 1}`} loading={upload.isPending || createVersion.isPending} onClose={() => setPendingMp3(null)} onSave={saveMp3} />{youtubeEditor ? <YoutubeTextEditor songId={songId} field={youtubeEditor.field} autoGenerate={youtubeEditor.autoGenerate} onClose={() => setYoutubeEditor(null)} /> : null}<DeleteSongSheet visible={deleteSheetOpen} onClose={() => setDeleteSheetOpen(false)} onConfirm={removeSong} /></ScreenContainer>;
 }
 
 function YoutubeTextEditor({ songId, field, autoGenerate, onClose }: { songId: string; field: "description" | "tags"; autoGenerate?: boolean; onClose: () => void }) {
