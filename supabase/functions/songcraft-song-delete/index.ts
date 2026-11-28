@@ -13,6 +13,12 @@ const cors = {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
 
 type Row = Record<string, unknown>;
+type DeleteProgress = {
+  completedDeletes: string[];
+  failedStep: string | null;
+  deletedMediaCount: number;
+  failedMediaKey: string | null;
+};
 
 const SONG_PATH_SOURCES = [
   { table: "sc_songs", songColumn: "id", columns: ["cover_path", "source_video_path"] },
@@ -53,9 +59,13 @@ async function selectRows(admin: any, table: string, columns: string, filters: (
   return (data ?? []) as unknown as Row[];
 }
 
-async function deleteRows(admin: any, table: string, filters: (query: any) => any): Promise<void> {
+async function deleteRows(admin: any, table: string, filters: (query: any) => any, progress: DeleteProgress): Promise<void> {
   const { error } = await filters(admin.from(table).delete());
-  if (error) throw new Error(`delete ${table}`);
+  if (error) {
+    progress.failedStep = table;
+    throw new Error(`delete ${table}`);
+  }
+  progress.completedDeletes.push(table);
 }
 
 Deno.serve(async (request) => {
@@ -94,10 +104,10 @@ Deno.serve(async (request) => {
     return json({ error: "Smazání skladby selhalo." }, 500);
   }
 
-  let candidatePaths = new Set<string>();
+  const candidatePaths = new Set<string>();
+  const progress: DeleteProgress = { completedDeletes: [], failedStep: null, deletedMediaCount: 0, failedMediaKey: null };
   let publicationIds: string[] = [];
   try {
-    candidatePaths = new Set<string>();
     for (const source of SONG_PATH_SOURCES) {
       const columns = [...source.columns, source.songColumn];
       let query = admin.from(source.table).select(columns.join(",")).eq("user_id", user.id);
@@ -129,31 +139,53 @@ Deno.serve(async (request) => {
       if (key && !candidatePaths.has(key)) _excludedPaths.add(key);
     }
 
-    if (publicationIds.length) {
-      await deleteRows(admin, "youtube_stats", (query) => query.in("youtube_publication_id", publicationIds).eq("user_id", user.id));
-    }
-    await deleteRows(admin, "youtube_publications", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "agent_image_assets", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "agent_media_uploads", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "agent_content_calendar", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "agent_recommendations", (query) => query.eq("related_song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "agent_videos", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "motion_recipes", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "sc_video_jobs", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "sc_song_media", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "sc_audio_versions", (query) => query.eq("song_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "sc_cover_jobs", (query) => query.eq("entity_type", "song").eq("entity_id", songId).eq("user_id", user.id));
-    await deleteRows(admin, "sc_songs", (query) => query.eq("id", songId).eq("user_id", user.id));
-
     const deletablePaths = [...candidatePaths].filter((key) => !_excludedPaths.has(key));
-    if (deletablePaths.length) {
-      const r2 = createR2Client();
+    const r2 = deletablePaths.length ? createR2Client() : null;
+
+    if (publicationIds.length) {
+      await deleteRows(admin, "youtube_stats", (query) => query.in("youtube_publication_id", publicationIds).eq("user_id", user.id), progress);
+    }
+    await deleteRows(admin, "youtube_publications", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "agent_image_assets", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "agent_media_uploads", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "agent_content_calendar", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "agent_recommendations", (query) => query.eq("related_song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "agent_videos", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "motion_recipes", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "sc_video_jobs", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "sc_song_media", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "sc_audio_versions", (query) => query.eq("song_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "sc_cover_jobs", (query) => query.eq("entity_type", "song").eq("entity_id", songId).eq("user_id", user.id), progress);
+    await deleteRows(admin, "sc_songs", (query) => query.eq("id", songId).eq("user_id", user.id), progress);
+
+    if (r2) {
       for (const key of deletablePaths) {
-        await r2.deleteObject(key);
+        try {
+          await r2.deleteObject(key);
+          progress.deletedMediaCount += 1;
+        } catch (error) {
+          progress.failedMediaKey = key;
+          throw error;
+        }
       }
     }
   } catch {
-    return json({ error: "Smazání skladby selhalo." }, 500);
+    const partial = progress.completedDeletes.length > 0 || progress.deletedMediaCount > 0;
+    console.error("songcraft-song-delete partial failure", {
+      songId,
+      partial,
+      failedStep: progress.failedStep,
+      failedMediaKey: progress.failedMediaKey,
+      completedDeletes: progress.completedDeletes,
+      deletedMediaCount: progress.deletedMediaCount,
+    });
+    return json({
+      error: "Smazání skladby selhalo.",
+      partial,
+      failedStep: progress.failedStep,
+      completedDeletes: progress.completedDeletes,
+      deletedMediaCount: progress.deletedMediaCount,
+    }, 500);
   }
 
   return json({ ok: true, songId: String(song.id) });

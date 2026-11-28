@@ -14,4 +14,17 @@ describe("safe complete song delete edge function", () => {
     expect(source).toContain("_excludedPaths");
     expect(source).not.toContain("youtube.com");
   });
+
+  it("validates the R2 client before the first delete and keeps DB before R2", () => {
+    expect(source).toContain("const r2 = deletablePaths.length ? createR2Client() : null;");
+    expect(source.indexOf("createR2Client()")).toBeLessThan(source.indexOf('await deleteRows(admin, "youtube_stats"'));
+    expect(source.indexOf('await deleteRows(admin, "sc_songs"')).toBeLessThan(source.indexOf("r2.deleteObject("));
+  });
+
+  it("surfaces partial state when a delete step fails", () => {
+    expect(source).toContain("console.error(");
+    expect(source).toContain("completedDeletes: progress.completedDeletes");
+    expect(source).toContain("failedStep: progress.failedStep");
+    expect(source).toContain("deletedMediaCount: progress.deletedMediaCount");
+  });
 });
