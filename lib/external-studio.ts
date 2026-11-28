@@ -605,6 +605,24 @@ export async function updateExternalSong(input: { id: string; title?: string; al
   if (error) throw new Error(error.message);
 }
 
+export async function setExternalSongFinished(songId: string, finished: boolean): Promise<void> {
+  const user = await owner();
+  const { error } = await supabase.from("sc_songs").update({ manual_finished_at: finished ? new Date().toISOString() : null }).eq("id", songId).eq("user_id", user.id);
+  if (error) throw new Error(error.message);
+}
+
+export async function hideExternalSongFromLibrary(songId: string): Promise<void> {
+  const user = await owner();
+  const { error } = await supabase.from("sc_songs").update({ library_deleted_at: new Date().toISOString() }).eq("id", songId).eq("user_id", user.id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteExternalSongComplete(songId: string): Promise<void> {
+  await owner();
+  const { error } = await supabase.functions.invoke("songcraft-song-delete", { body: { songId } });
+  if (error) throw new Error(error.message);
+}
+
 export type ExternalVersionInput = {
   songId: string;
   label: string;
