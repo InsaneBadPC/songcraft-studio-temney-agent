@@ -15,6 +15,7 @@ import { useColors } from "@/hooks/use-colors";
 import { trpc } from "@/lib/trpc";
 import { Radius, Type } from "@/lib/design-tokens";
 import { scrollIndicator } from "@/lib/scroll";
+import { shortsState } from "@/lib/shorts";
 
 export default function LibraryScreen() {
   const colors = useColors();
@@ -38,6 +39,7 @@ export default function LibraryScreen() {
     const versions = snapshot.data?.versions ?? [];
     return (snapshot.data?.songs ?? []).filter(
       (song) =>
+        song.libraryDeletedAt == null &&
         (!albumId || song.albumId === albumId) &&
         song.title.toLowerCase().includes(search.toLowerCase()) &&
         (!finalOnly || versions.some((v) => v.songId === song.id && v.isFinal)) &&
@@ -129,41 +131,63 @@ export default function LibraryScreen() {
             </View>
           </>
         }
-        renderItem={({ item, index }) => {
-          const source = snapshot.data?.documents.find((d) => d.id === (item as any).sourceDocumentId);
+        renderItem={({ item: song, index }) => {
+          const source = snapshot.data?.documents.find((d) => d.id === (song as any).sourceDocumentId);
           const textComplete = source?.status === "complete";
-          const songVersions = snapshot.data?.versions.filter((v) => v.songId === item.id) ?? [];
+          const songVersions = snapshot.data?.versions.filter((v) => v.songId === song.id) ?? [];
           const finalVersion = songVersions.find((v) => v.isFinal);
-          const album = snapshot.data?.albums.find((a) => a.id === item.albumId);
-          const isPublished = (item as any).isPublished;
+          const album = snapshot.data?.albums.find((a) => a.id === song.albumId);
+          const isPublished = (song as any).isPublished;
+          const shorts = snapshot.data ? shortsState(snapshot.data, song.id) : "none";
+          const shortsTone = shorts === "published" ? colors.success : colors.primary;
+          const stateLabel = song.manualFinishedAt ? (
+            <>hotová</>
+          ) : finalVersion ? (
+            <>{finalVersion.label}</>
+          ) : textComplete ? (
+            <>hotovo</>
+          ) : (
+            <>koncept</>
+          );
           return (
             <Animated.View entering={FadeInDown.delay(index * 40).duration(420)} layout={Layout.springify()}>
-              <Pressable onPress={() => { Haptics.selectionAsync().catch(()=>{}); router.push(`/song/${item.id}` as never); }} style={({ pressed }) => [styles.row, { backgroundColor: colors.surface, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOpacity: pressed ? 0.2 : 0.12, shadowRadius: pressed ? 8 : 16, shadowOffset: { width: 0, height: pressed ? 4 : 8 }, elevation: 6, opacity: pressed ? 0.96 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
-                <CoverArt uri={(item as any).coverUrl ?? (source as any)?.coverUrl ?? (album as any)?.coverUrl} title={item.title} size={64} />
+              <Pressable onPress={() => { Haptics.selectionAsync().catch(()=>{}); router.push(`/song/${song.id}` as never); }} style={({ pressed }) => [styles.row, { backgroundColor: colors.surface, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOpacity: pressed ? 0.2 : 0.12, shadowRadius: pressed ? 8 : 16, shadowOffset: { width: 0, height: pressed ? 4 : 8 }, elevation: 6, opacity: pressed ? 0.96 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+                <CoverArt uri={(song as any).coverUrl ?? (source as any)?.coverUrl ?? (album as any)?.coverUrl} title={song.title} size={64} />
                 <View style={styles.copy}>
-                  <Text numberOfLines={1} style={[styles.songName, { color: colors.foreground }]}>{item.title}</Text>
-                  <Text numberOfLines={1} style={[styles.songMeta, { color: colors.muted }]}>{album?.name ?? "Bez alba"} • {songVersions.length} {songVersions.length === 1 ? "verze" : "verzí"} • {isPublished ? "na YouTube" : finalVersion ? "připraveno" : textComplete ? "hotovo" : "koncept"}</Text>
+                  <Text numberOfLines={1} style={[styles.songName, { color: colors.foreground }]}>{song.title}</Text>
+                  <Text numberOfLines={1} style={[styles.songMeta, { color: colors.muted }]}>{album?.name ?? "Bez alba"} • {songVersions.length} {songVersions.length === 1 ? "verze" : "verzí"} • {stateLabel}</Text>
                   <View style={styles.badges}>
-                    {finalVersion ? (
+                    {song.manualFinishedAt ? (
+                      <View style={[styles.badge, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.22)" }]}>
+                        <MaterialIcons name="check-circle" size={12} color={colors.success} />
+                        <Text style={[styles.badgeText, { color: colors.success }]}>{stateLabel}</Text>
+                      </View>
+                    ) : finalVersion ? (
                       <View style={[styles.badge, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.22)" }]}>
                         <MaterialIcons name="verified" size={12} color={colors.success} />
-                        <Text style={[styles.badgeText, { color: colors.success }]}>{finalVersion.label}</Text>
+                        <Text style={[styles.badgeText, { color: colors.success }]}>{stateLabel}</Text>
                       </View>
                     ) : textComplete ? (
                       <View style={[styles.badge, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.22)" }]}>
                         <MaterialIcons name="check-circle" size={12} color={colors.success} />
-                        <Text style={[styles.badgeText, { color: colors.success }]}>hotovo</Text>
+                        <Text style={[styles.badgeText, { color: colors.success }]}>{stateLabel}</Text>
                       </View>
                     ) : (
                       <View style={[styles.badge, { backgroundColor: "rgba(148,163,184,0.10)", borderColor: "rgba(255,255,255,0.08)" }]}>
                         <View style={[styles.dot, { backgroundColor: colors.muted }]} />
-                        <Text style={[styles.badgeText, { color: colors.muted }]}>koncept</Text>
+                        <Text style={[styles.badgeText, { color: colors.muted }]}>{stateLabel}</Text>
                       </View>
                     )}
                     {isPublished && (
                       <View style={[styles.badge, { backgroundColor: "rgba(0,217,236,0.12)", borderColor: "rgba(0,217,236,0.22)" }]}>
                         <MaterialIcons name="public" size={12} color={colors.primary} />
                         <Text style={[styles.badgeText, { color: colors.primary }]}>YouTube</Text>
+                      </View>
+                    )}
+                    {shorts !== "none" && (
+                      <View style={[styles.badge, { backgroundColor: `${shortsTone}1F`, borderColor: `${shortsTone}38` }]}>
+                        <MaterialIcons name="smart-display" size={12} color={shortsTone} />
+                        <Text style={[styles.badgeText, { color: shortsTone }]}>SHORTS</Text>
                       </View>
                     )}
                   </View>
