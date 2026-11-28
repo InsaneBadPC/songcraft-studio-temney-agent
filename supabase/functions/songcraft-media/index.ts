@@ -130,7 +130,7 @@ Deno.serve(async (request) => {
   const baseName = safeFileName(`Temney - ${song.title}${album?.name ? ` - ${album.name}` : ""} - ${label}`).replace(/\.mp3$/i, "");
   const targetKey = `${user.id}/audio/tagged/${crypto.randomUUID()}-${baseName}.mp3`;
   try {
-    await r2.putObject(targetKey, tagged, "audio/mpeg", 15 * 60);
+    await r2.putObject(targetKey, new Uint8Array(tagged), "audio/mpeg", 15 * 60);
   } catch {
     return json({ error: "Hotovou MP3 kopii se nepodařilo uložit." }, 502);
   }

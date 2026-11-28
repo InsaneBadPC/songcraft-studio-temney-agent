@@ -108,7 +108,7 @@ Deno.serve(async (request) => {
     if (archive.byteLength <= 0 || archive.byteLength > MAX_ARCHIVE_BYTES) return json({ error: "Export překročil limit 300 MB. Exportuj menší album." }, 413);
     const fileName = selectedAlbum ? `SongCraft-Studio-album-${safe(selectedAlbum.name)}-${createdAt.slice(0, 10)}.zip` : `SongCraft-Studio-kompletni-knihovna-${createdAt.slice(0, 10)}.zip`;
     const key = `${user.id}/exports/${fileName}`;
-    await r2.putObject(key, archive, "application/zip", 15 * 60);
+    await r2.putObject(key, new Uint8Array(archive), "application/zip", 15 * 60);
     const url = await r2.presign("GET", key, 60 * 30);
     return json({ url, fileName, byteSize: archive.byteLength });
   }
