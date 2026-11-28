@@ -128,6 +128,7 @@ jobs:
           supabase functions deploy --use-api songcraft-imports --project-ref "$SUPABASE_PROJECT_ID"
           supabase functions deploy --use-api songcraft-rhymes --project-ref "$SUPABASE_PROJECT_ID"
           supabase functions deploy --use-api songcraft-utilities --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy --use-api songcraft-song-delete --project-ref "$SUPABASE_PROJECT_ID"
           supabase functions deploy --use-api songcraft-studio-assistant --project-ref "$SUPABASE_PROJECT_ID"
           supabase functions deploy --use-api songcraft-service-console --project-ref "$SUPABASE_PROJECT_ID"
           supabase functions deploy --use-api songcraft-ai-settings --project-ref "$SUPABASE_PROJECT_ID"
